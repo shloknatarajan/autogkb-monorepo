@@ -313,6 +313,9 @@ class TriageArticleResponse(BaseModel):
     decision: str
     job_id: str | None = None
     job_source: str | None = None
+    job_status: str | None = None
+    job_progress: str | None = None
+    job_annotation_count: int | None = None
     can_revert_tags: bool = False
     tags_regenerating: bool = False
     tags_regeneration_error: str | None = None
@@ -918,11 +921,24 @@ async def stream_job_status(job_id: str):
         loop = asyncio.get_running_loop()
         heartbeat_counter = 0
         while True:
-            job = await loop.run_in_executor(None, get_job, job_id)
+            try:
+                job = await loop.run_in_executor(None, get_job, job_id)
+            except Exception as exc:
+                logging.getLogger("uvicorn").warning(
+                    "SSE get_job failed for %s: %s", job_id, exc
+                )
+                yield f"event: error\ndata: {json.dumps({'error': 'Failed to read job status'})}\n\n"
+                break
 
             if job is None:
                 yield f"event: error\ndata: {json.dumps({'error': 'Job not found'})}\n\n"
                 break
+
+            annotation_count = None
+            if job["status"] == "completed":
+                result_obj = (job.get("annotation_data") or {}).get("result") or {}
+                if isinstance(result_obj.get("associations"), list):
+                    annotation_count = len(result_obj["associations"])
 
             payload = json.dumps(
                 {
@@ -931,6 +947,7 @@ async def stream_job_status(job_id: str):
                     "pmcid": job.get("pmcid"),
                     "status": job["status"],
                     "progress": job.get("progress"),
+                    "annotation_count": annotation_count,
                     "error": job.get("error"),
                 }
             )
@@ -950,9 +967,8 @@ async def stream_job_status(job_id: str):
         event_generator(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
         },
     )
 
@@ -1140,6 +1156,8 @@ async def get_triage_session_endpoint(session_id: str):
                     "decision": "submitted",
                     "job_id": str(live_job["id"]),
                     "job_source": job_source,
+                    "job_status": live_job.get("status"),
+                    "job_progress": live_job.get("progress"),
                 }
             )
         elif (
@@ -1158,10 +1176,26 @@ async def get_triage_session_endpoint(session_id: str):
                     "decision": "submitted",
                     "job_id": str(live_job["id"]),
                     "job_source": job_source,
+                    "job_status": "completed",
+                    "job_progress": live_job.get("progress"),
+                    "job_annotation_count": live_job.get("annotation_count"),
                 }
             )
-        elif job_source and article.get("decision") == "submitted":
-            enriched_articles.append({**article, **tag_meta, "job_source": job_source})
+        elif article.get("decision") == "submitted":
+            submitted_meta: dict = {}
+            if job_source:
+                submitted_meta["job_source"] = job_source
+            if live_job and (
+                not article.get("job_id")
+                or str(live_job["id"]) == str(article.get("job_id"))
+            ):
+                submitted_meta["job_status"] = live_job.get("status")
+                submitted_meta["job_progress"] = live_job.get("progress")
+                if live_job.get("annotation_count") is not None:
+                    submitted_meta["job_annotation_count"] = live_job.get(
+                        "annotation_count"
+                    )
+            enriched_articles.append({**article, **tag_meta, **submitted_meta})
         else:
             enriched_articles.append({**article, **tag_meta})
 
@@ -1237,7 +1271,14 @@ async def stream_triage_session(session_id: str):
         loop = asyncio.get_running_loop()
         heartbeat_counter = 0
         while True:
-            session = await loop.run_in_executor(None, get_triage_session, session_id)
+            try:
+                session = await loop.run_in_executor(None, get_triage_session, session_id)
+            except Exception as exc:
+                logging.getLogger("uvicorn").warning(
+                    "SSE get_triage_session failed for %s: %s", session_id, exc
+                )
+                yield f"event: error\ndata: {json.dumps({'error': 'Failed to read session status'})}\n\n"
+                break
             if session is None:
                 yield f"event: error\ndata: {json.dumps({'error': 'Session not found'})}\n\n"
                 break
@@ -1262,9 +1303,8 @@ async def stream_triage_session(session_id: str):
         event_generator(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
         },
     )
 

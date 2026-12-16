@@ -254,7 +254,7 @@ def test_extract_gene_tags_uses_normalized_symbols_and_preserves_unresolved():
     ]
 
 
-def test_extract_phenotype_tags_collapses_resolved_and_preserves_raw_outcomes():
+def test_extract_phenotype_tags_prefers_pa_linked_and_drops_unresolved_when_resolved_exist():
     frames = [
         {
             "mention": "increased risk of severe neutropenia",
@@ -319,19 +319,30 @@ def test_extract_phenotype_tags_collapses_resolved_and_preserves_raw_outcomes():
             "drugs": ["irinotecan"],
             "genes": ["UGT1A1"],
         },
+    ]
+
+
+def test_extract_phenotype_tags_caps_unresolved_fallback_when_no_resolved_exist():
+    frames = [
         {
-            "name": "attained dose",
+            "mention": f"unmapped outcome {i}",
+            "core_phenotype": f"outcome {i}",
+            "category": "other",
+            "direction": "not_stated",
+            "drugs": [],
+            "genes": [],
+            "normalized_term": None,
             "id": None,
             "source": None,
             "url": None,
             "resolved": False,
-            "mentions": ["lower attained dose"],
-            "categories": ["dosage"],
-            "directions": ["decreased"],
-            "drugs": ["metoprolol"],
-            "genes": ["CYP2D6"],
-        },
+        }
+        for i in range(4)
     ]
+    with patch("src.jobs.normalize_phenotypes_in_abstract", return_value=frames):
+        result = extract_phenotype_tags("Abstract with unmapped outcomes.")
+
+    assert [tag["name"] for tag in result] == ["outcome 0", "outcome 1"]
 
 
 def test_tag_extractors_use_explicit_runtime_data_directory():

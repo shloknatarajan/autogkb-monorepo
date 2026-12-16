@@ -75,6 +75,7 @@ export interface ArticleEntry {
   progress?: string | null;
   title: string | null;
   summary: string | null;
+  annotation_count?: number | null;
 }
 
 export interface TriageArticle {
@@ -98,6 +99,9 @@ export interface TriageArticle {
   decision: 'pending' | 'submitted' | 'dismissed';
   job_id: string | null;
   job_source?: string | null;
+  job_status?: JobStatus | null;
+  job_progress?: string | null;
+  job_annotation_count?: number | null;
   can_revert_tags?: boolean;
   tags_regenerating?: boolean;
   tags_regeneration_error?: string | null;

@@ -213,7 +213,27 @@ def extract_phenotype_tags(
                 ):
                     tag[association_field].append(association_name)
 
-    return list(tags.values())
+    all_tags = list(tags.values())
+    pa_linked = [
+        tag
+        for tag in all_tags
+        if tag.get("resolved")
+        and isinstance(tag.get("id"), str)
+        and tag["id"].startswith("PA")
+        and bool(tag.get("url"))
+    ]
+    other_resolved = [
+        tag
+        for tag in all_tags
+        if tag.get("resolved") and tag not in pa_linked
+    ]
+    resolved_tags = [*pa_linked, *other_resolved]
+    if resolved_tags:
+        return resolved_tags
+
+    # Only fall back to a small number of unresolved terms when no resolved
+    # PA-linked or CPIC phenotype tags were found.
+    return all_tags[:2]
 
 
 def resolve_manual_drug_tags(items: list[dict]) -> list[dict]:

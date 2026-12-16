@@ -20,6 +20,7 @@ interface Study {
   progress: string | null;
   title: string;
   description: string;
+  annotationCount: number | null;
   numVariants: number | null;
   participants: number | null;
 }
@@ -116,6 +117,7 @@ const Dashboard = () => {
             progress: entry.progress ?? null,
             title: entry.title || entry.pmcid || `PMID ${entry.pmid}`,
             description: summary,
+            annotationCount: entry.annotation_count ?? null,
             numVariants,
             participants: null,
           });
@@ -312,7 +314,17 @@ const Dashboard = () => {
                         </div>
                       )}
                     </div>
-                    {!parsing && study.numVariants != null && (
+                    {!parsing && study.annotationCount === 0 && (
+                      <div className="px-3 py-1.5 bg-muted text-muted-foreground text-xs font-medium rounded-full truncate">
+                        No variant annotations found
+                      </div>
+                    )}
+                    {!parsing && study.annotationCount != null && study.annotationCount > 0 && (
+                      <div className="px-3 py-1.5 bg-accent text-accent-foreground text-xs font-medium rounded-full truncate">
+                        {study.annotationCount} Variant Annotation{study.annotationCount !== 1 ? 's' : ''}
+                      </div>
+                    )}
+                    {!parsing && study.annotationCount == null && study.numVariants != null && (
                       <div className="px-3 py-1.5 bg-accent text-accent-foreground text-xs font-medium rounded-full truncate">
                         {study.numVariants} Variant{study.numVariants !== 1 ? 's' : ''}
                       </div>

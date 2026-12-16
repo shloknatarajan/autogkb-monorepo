@@ -461,6 +461,20 @@ def is_job_in_flight(job: dict | None) -> bool:
     return True
 
 
+_ANNOTATION_COUNT_SQL = """
+CASE
+    WHEN status = 'completed'
+         AND jsonb_typeof(json_content->'annotation_citations') = 'array'
+    THEN jsonb_array_length(json_content->'annotation_citations')
+    WHEN status = 'completed'
+         AND json_content IS NOT NULL
+         AND json_content <> '{}'::jsonb
+    THEN 0
+    ELSE NULL
+END AS annotation_count
+""".strip()
+
+
 def get_latest_active_or_completed_jobs_for_pmids(
     pmids: list[str],
 ) -> dict[str, dict]:
@@ -481,6 +495,7 @@ def get_latest_active_or_completed_jobs_for_pmids(
                            status,
                            progress,
                            markdown_content,
+                           {_ANNOTATION_COUNT_SQL},
                            created_at,
                            updated_at
                       FROM annotation_jobs
@@ -645,7 +660,8 @@ def list_articles() -> list[dict]:
                            status,
                            progress,
                            title,
-                           summary
+                           summary,
+                           annotation_count
                       FROM (
                             SELECT DISTINCT ON (pmid)
                                    id::text AS job_id,
@@ -656,6 +672,7 @@ def list_articles() -> list[dict]:
                                    progress,
                                    title,
                                    json_content->'annotation_data'->>'summary' AS summary,
+                                   {_ANNOTATION_COUNT_SQL},
                                    created_at
                               FROM annotation_jobs
                              WHERE status = 'completed'

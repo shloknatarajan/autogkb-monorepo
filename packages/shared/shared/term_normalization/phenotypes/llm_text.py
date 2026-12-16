@@ -58,7 +58,10 @@ Return JSON only with this schema:
 }]}
 
 Rules:
-- Extract findings and studied outcomes, not every medical noun in the abstract.
+- Extract only the main PGx findings and studied outcomes, not every medical noun
+  or redundant sub-outcome in the abstract.
+- Prefer concise, standard clinical phenotype/outcome concepts that can map to
+  official ClinPGx phenotype terms rather than many granular unmapped phrases.
 - Preserve meaningful qualifiers in mention, including direction, severity, response,
   risk, concentration, clearance, dose, or survival language.
 - core_phenotype is the narrow central concept inside the mention. It must also be
@@ -94,11 +97,13 @@ Return JSON only with this schema:
 
 Rules:
 - Select only a candidate_id supplied for that frame, or null.
-- Match the core medical meaning in the evidence, not merely similar wording.
+- Prefer selecting an appropriate ClinPGx PA candidate whenever one accurately
+  represents the core medical meaning in the evidence, rather than leaving the
+  frame unresolved.
 - Preserve distinctions between disease, adverse event, response, dosage, and
   pharmacokinetic measurements.
-- Choose null when no candidate faithfully represents the frame or when candidates
-  are ambiguous. Never invent an identifier or official term.
+- Choose null only when no candidate reasonably represents the frame or when
+  candidates are genuinely ambiguous. Never invent an identifier or official term.
 """
 
 

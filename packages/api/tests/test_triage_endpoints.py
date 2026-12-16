@@ -1222,3 +1222,128 @@ def test_get_triage_session_exposes_can_revert_and_tags_regenerating():
     assert returned["can_revert_tags"] is True
     assert returned["tags_regenerating"] is True
 
+
+def test_sse_stream_endpoints_omit_http2_forbidden_connection_header():
+    completed_job = {
+        "id": "job-sse-1",
+        "pmid": "43051034",
+        "pmcid": "PMC1234567",
+        "status": "completed",
+        "progress": "Done",
+        "annotation_data": {"result": {"associations": []}},
+        "error": None,
+    }
+    completed_session = {
+        "id": "sess-sse-1",
+        "status": "completed",
+        "articles": [],
+        "error": None,
+    }
+    with (
+        patch("src.main.get_job", return_value=completed_job),
+        patch("src.main.get_triage_session", return_value=completed_session),
+    ):
+        job_resp = client.get("/jobs/job-sse-1/stream")
+        sess_resp = client.get("/triage/sessions/sess-sse-1/stream")
+
+    for resp in (job_resp, sess_resp):
+        assert resp.status_code == 200
+        assert "connection" not in {k.lower() for k in resp.headers.keys()}
+        assert resp.headers.get("x-accel-buffering") == "no"
+        assert "no-cache" in (resp.headers.get("cache-control") or "")
+    assert '"annotation_count": 0' in job_resp.text
+
+
+def test_get_triage_session_includes_job_status_and_progress_for_submitted_articles():
+    from datetime import datetime, timezone
+
+    articles = [
+        {
+            "pmid": "11111111",
+            "pmcid": "PMC1111111",
+            "title": "Completed paper",
+            "abstract": None,
+            "litsuggest_score": 0.9,
+            "triage_score": 90,
+            "triage_label": "relevant",
+            "paper_types": [],
+            "pgx_information_types": [],
+            "drug_tags": [],
+            "gene_tags": [],
+            "phenotype_tags": [],
+            "reasoning": "PGx study.",
+            "decision": "submitted",
+            "job_id": "job-done",
+        },
+        {
+            "pmid": "22222222",
+            "pmcid": "PMC2222222",
+            "title": "In-flight paper",
+            "abstract": None,
+            "litsuggest_score": 0.8,
+            "triage_score": 85,
+            "triage_label": "relevant",
+            "paper_types": [],
+            "pgx_information_types": [],
+            "drug_tags": [],
+            "gene_tags": [],
+            "phenotype_tags": [],
+            "reasoning": "PGx study.",
+            "decision": "submitted",
+            "job_id": "job-running",
+        },
+    ]
+    mock_session = {
+        "id": "sess-status",
+        "project_id": "proj-1",
+        "project_name": "Test Project",
+        "week_date": "2026-11-20",
+        "status": "completed",
+        "articles": articles,
+        "error": None,
+        "created_at": "2026-11-20T00:00:00",
+    }
+    live_jobs = {
+        "11111111": {
+            "id": "job-done",
+            "pmid": "11111111",
+            "pmcid": "PMC1111111",
+            "source": "pmc",
+            "status": "completed",
+            "progress": "Analysis complete",
+            "annotation_count": 0,
+            "markdown_content": "# Paper\n\n" + ("Valid content. " * 50),
+            "updated_at": datetime.now(timezone.utc),
+        },
+        "22222222": {
+            "id": "job-running",
+            "pmid": "22222222",
+            "pmcid": "PMC2222222",
+            "source": "pmc",
+            "status": "extracting_variants",
+            "progress": "Extracting variants...",
+            "annotation_count": None,
+            "markdown_content": None,
+            "updated_at": datetime.now(timezone.utc),
+        },
+    }
+    with (
+        patch("src.main.get_triage_session", return_value=mock_session),
+        patch(
+            "src.main.get_latest_active_or_completed_jobs_for_pmids",
+            return_value=live_jobs,
+        ),
+        patch("src.main.get_session_original_tag_baselines", return_value={}),
+    ):
+        response = client.get("/triage/sessions/sess-status")
+
+    assert response.status_code == 200
+    by_pmid = {a["pmid"]: a for a in response.json()["articles"]}
+    assert by_pmid["11111111"]["job_status"] == "completed"
+    assert by_pmid["11111111"]["job_progress"] == "Analysis complete"
+    assert by_pmid["11111111"]["job_annotation_count"] == 0
+    assert by_pmid["22222222"]["job_status"] == "extracting_variants"
+    assert by_pmid["22222222"]["job_progress"] == "Extracting variants..."
+    assert by_pmid["22222222"]["job_annotation_count"] is None
+
+
