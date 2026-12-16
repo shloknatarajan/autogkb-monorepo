@@ -96,18 +96,26 @@ export const AnnotationsPanel: React.FC<AnnotationsPanelProps> = ({ jsonData, be
                 )}
 
                 {/* New Format: Variant Associations */}
-                {isNewFormat && associations.length > 0 && (
+                {isNewFormat && (
                   <div id="found-associations-section">
                     <div className="flex justify-between items-center mb-3">
                       <h3 className="text-2xl font-semibold text-black">Variant Associations</h3>
-                      {variants.length > 0 && (
+                      {associations.length > 0 && variants.length > 0 && (
                         <span className="text-sm text-muted-foreground">
                           {variants.length} variant{variants.length !== 1 ? 's' : ''} identified
                         </span>
                       )}
                     </div>
 
-                    {/* Summary Table for new format with integrated expandable details */}
+                    {associations.length === 0 ? (
+                      <div className="mb-6 rounded-lg border border-dashed border-border bg-muted/30 px-4 py-5 text-sm text-muted-foreground">
+                        <p className="font-medium text-foreground">No variant annotations found</p>
+                        <p className="mt-1">
+                          Annotation generation completed for this article, but no pharmacogenomic variant annotations were extracted.
+                        </p>
+                      </div>
+                    ) : (
+                    /* Summary Table for new format with integrated expandable details */
                     <div className="mb-6 overflow-x-auto">
                       <table className="w-full border-collapse border border-border rounded-lg">
                         <thead>
@@ -186,6 +194,7 @@ export const AnnotationsPanel: React.FC<AnnotationsPanelProps> = ({ jsonData, be
                         </tbody>
                       </table>
                     </div>
+                    )}
                   </div>
                 )}
 

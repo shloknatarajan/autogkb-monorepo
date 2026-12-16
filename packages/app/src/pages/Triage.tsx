@@ -543,7 +543,13 @@ const Triage: React.FC = () => {
     try {
       const { job_id } = await submitTriageArticle(sessionId, pmid);
       toast.success(`Submitted PMID ${pmid} to pipeline`);
-      updateArticleState(sessionId, pmid, { decision: 'submitted', job_id });
+      updateArticleState(sessionId, pmid, {
+        decision: 'submitted',
+        job_id,
+        job_status: null,
+        job_progress: null,
+        job_annotation_count: null,
+      });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Submit failed';
       toast.error(message);
@@ -1469,6 +1475,42 @@ const FilterChip: React.FC<{ label: string; onRemove: () => void }> = ({ label, 
   </button>
 );
 
+function splitLinkedTags<T extends { url?: string | null }>(
+  tags: T[]
+): { linked: T[]; unlinked: T[] } {
+  const linked: T[] = [];
+  const unlinked: T[] = [];
+  for (const tag of tags) {
+    if (tag.url) {
+      linked.push(tag);
+    } else {
+      unlinked.push(tag);
+    }
+  }
+  return { linked, unlinked };
+}
+
+function renderGroupedTags<T extends { url?: string | null }>(
+  tags: T[],
+  renderTag: (tag: T) => React.ReactNode
+): React.ReactNode {
+  const { linked, unlinked } = splitLinkedTags(tags);
+  return (
+    <>
+      {linked.map(renderTag)}
+      {linked.length > 0 && unlinked.length > 0 && (
+        <span
+          aria-hidden="true"
+          className="mx-0.5 select-none text-xs leading-none text-muted-foreground/50"
+        >
+          |
+        </span>
+      )}
+      {unlinked.map(renderTag)}
+    </>
+  );
+}
+
 interface ArticleRowProps {
   article: TriageArticle;
   dumpLabel?: string;
@@ -1482,36 +1524,87 @@ interface ArticleRowProps {
 const ArticleRow: React.FC<ArticleRowProps> = ({ article, dumpLabel, isUploadedSession, onSubmit, onDecision, onEditTags, onViewPipeline }) => {
   const [loading, setLoading] = useState(false);
   const [jobStatus, setJobStatus] = useState<JobStatus | null>(
-    article.decision === 'submitted' ? 'pending' : null,
+    article.job_status ?? (article.decision === 'submitted' ? 'pending' : null),
   );
-  const [jobProgress, setJobProgress] = useState<string>('');
+  const [jobProgress, setJobProgress] = useState<string>(article.job_progress ?? '');
+  const [jobAnnotationCount, setJobAnnotationCount] = useState<number | null>(
+    article.job_annotation_count ?? null,
+  );
   const [expanded, setExpanded] = useState(false);
   const isDismissed = article.decision === 'dismissed';
   const isCompleted = jobStatus === 'completed';
   const isFailed = jobStatus === 'failed';
 
-  // Open SSE stream for job progress once submitted
+  // Keep local status in sync when the parent session refreshes, and only open an
+  // SSE stream for jobs that are actually still in flight (never for completed/failed ones).
   useEffect(() => {
-    if (article.decision !== 'submitted' || !article.job_id) return;
+    if (article.decision !== 'submitted' || !article.job_id) {
+      setJobStatus(null);
+      setJobProgress('');
+      setJobAnnotationCount(null);
+      return;
+    }
+
+    const knownStatus = article.job_status ?? null;
+    if (knownStatus === 'completed' || knownStatus === 'failed') {
+      setJobStatus(knownStatus);
+      setJobProgress(article.job_progress ?? '');
+      setJobAnnotationCount(article.job_annotation_count ?? null);
+      return;
+    }
+
     let active = true;
-    setJobStatus((current) => current ?? 'pending');
-    void getJob(article.job_id).then((job) => {
-      if (!active) return;
-      setJobStatus(job.status);
-      setJobProgress(job.progress ?? '');
-    }).catch(() => { /* SSE remains the fallback */ });
-    const es = openJobStream(article.job_id);
-    es.onmessage = (e) => {
-      try {
-        const data = JSON.parse(e.data);
-        setJobStatus(data.status as JobStatus);
-        setJobProgress(data.progress ?? '');
-        if (data.status === 'completed' || data.status === 'failed') es.close();
-      } catch { /* ignore parse errors */ }
+    let es: EventSource | null = null;
+
+    const connectStream = (jobId: string) => {
+      if (!active || es) return;
+      es = openJobStream(jobId);
+      es.onmessage = (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          setJobStatus(data.status as JobStatus);
+          setJobProgress(data.progress ?? '');
+          if (typeof data.annotation_count === 'number') {
+            setJobAnnotationCount(data.annotation_count);
+          }
+          if (data.status === 'completed' || data.status === 'failed') {
+            es?.close();
+          }
+        } catch { /* ignore parse errors */ }
+      };
+      es.onerror = () => {
+        es?.close();
+      };
     };
-    es.onerror = () => es.close();
-    return () => { active = false; es.close(); };
-  }, [article.decision, article.job_id]);
+
+    if (knownStatus) {
+      setJobStatus(knownStatus);
+      setJobProgress(article.job_progress ?? '');
+      setJobAnnotationCount(article.job_annotation_count ?? null);
+      connectStream(article.job_id);
+    } else {
+      setJobStatus((current) => current ?? 'pending');
+      void getJob(article.job_id).then((job) => {
+        if (!active) return;
+        setJobStatus(job.status);
+        setJobProgress(job.progress ?? '');
+        const associations = (job.annotation_data as { result?: { associations?: unknown[] } } | null)?.result?.associations;
+        if (job.status === 'completed' && Array.isArray(associations)) {
+          setJobAnnotationCount(associations.length);
+        }
+        if (job.status !== 'completed' && job.status !== 'failed') {
+          connectStream(article.job_id!);
+        }
+      }).catch(() => {
+        // Leave status unchanged if the job lookup fails
+      });
+    }
+
+    return () => {
+      active = false;
+      es?.close();
+    };
+  }, [article.decision, article.job_id, article.job_status, article.job_progress, article.job_annotation_count]);
 
   const handleAction = async (fn: () => Promise<void>) => {
     setLoading(true);
@@ -1558,6 +1651,14 @@ const ArticleRow: React.FC<ArticleRowProps> = ({ article, dumpLabel, isUploadedS
               className="border-orange-200 bg-orange-100 text-orange-800 hover:bg-orange-100 dark:border-orange-800 dark:bg-orange-950 dark:text-orange-200"
             >
               Uploaded PDF
+            </Badge>
+          )}
+          {article.decision === 'submitted' && isCompleted && jobAnnotationCount === 0 && (
+            <Badge
+              variant="outline"
+              className="border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+            >
+              No variant annotations found
             </Badge>
           )}
           {!isUploadedSession && (
@@ -1699,7 +1800,7 @@ const ArticleRow: React.FC<ArticleRowProps> = ({ article, dumpLabel, isUploadedS
           {(article.drug_tags ?? []).length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="w-20 text-[11px] font-medium text-muted-foreground">Drugs</span>
-              {article.drug_tags.map(drug => {
+              {renderGroupedTags(article.drug_tags, drug => {
                 const badge = (
                   <Badge
                     variant="outline"
@@ -1732,7 +1833,7 @@ const ArticleRow: React.FC<ArticleRowProps> = ({ article, dumpLabel, isUploadedS
           {(article.gene_tags ?? []).length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="w-20 text-[11px] font-medium text-muted-foreground">Genes</span>
-              {article.gene_tags.map(gene => {
+              {renderGroupedTags(article.gene_tags, gene => {
                 const badge = (
                   <Badge
                     variant="outline"
@@ -1765,7 +1866,7 @@ const ArticleRow: React.FC<ArticleRowProps> = ({ article, dumpLabel, isUploadedS
           {(article.phenotype_tags ?? []).length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="w-20 text-[11px] font-medium text-muted-foreground">Phenotypes</span>
-              {article.phenotype_tags.map(phenotype => {
+              {renderGroupedTags(article.phenotype_tags, phenotype => {
                 const badge = (
                   <Badge
                     variant="outline"

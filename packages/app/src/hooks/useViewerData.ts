@@ -148,9 +148,12 @@ export const useViewerData = (pmid: string | undefined) => {
 
   const activeJobId = job?.job_id;
   const activeJobStatus = job?.status;
+  const isJobInFlight = Boolean(
+    activeJobId && activeJobStatus && activeJobStatus !== 'completed' && activeJobStatus !== 'failed'
+  );
 
   useEffect(() => {
-    if (!activeJobId || activeJobStatus === 'completed' || activeJobStatus === 'failed') return;
+    if (!activeJobId || !isJobInFlight) return;
 
     const stream = openJobStream(activeJobId);
     stream.onmessage = async (event) => {
@@ -178,8 +181,11 @@ export const useViewerData = (pmid: string | undefined) => {
         console.error('Error reading job progress:', streamError);
       }
     };
+    stream.onerror = () => {
+      stream.close();
+    };
     return () => stream.close();
-  }, [activeJobId, activeJobStatus]);
+  }, [activeJobId, isJobInFlight]);
 
   return { data, job, loading, error };
 };
